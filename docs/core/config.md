@@ -25,11 +25,11 @@ core 只持运行态，不持配置文档。运行态有三样：各实例的配
 
 ## 配置文档（宿主）
 
-### AalisConfig 结构
+### ConfigDocument 结构
 
 ```typescript
 // @aalis/api-host-config
-interface AalisConfig {
+interface ConfigDocument {
   logLevel: string;                // 默认日志级别
   plugins: Record<string, Record<string, unknown>>;   // 各实例配置，键为实例 id；指令前缀、agent 参数等都在这里
   disabledPlugins?: string[];      // 宿主登记插件时据此以禁用态登记
@@ -47,7 +47,7 @@ interface AalisConfig {
 ```
 
 > 模型说明见 [权限系统](https://aalis.acenyan.com/plugins/plugin-authority)。`owners` 等 authority 字段在 `@aalis/api-host-config` 的
-> `AalisConfig` 里不显式声明（文档契约不知晓权限语义），由 `api-authority` 经
+> `ConfigDocument` 里不显式声明（文档契约不知晓权限语义），由 `api-authority` 经
 > `declare module '@aalis/api-host-config'` 注入；不装 authority 插件时这些字段无意义。
 
 ### host-config 服务
@@ -115,12 +115,12 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 - `installHostConfig(app, store, opts)`：把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好）。`opts` 与交给 `withPluginConfigSync` 的是同一份，`host-config` 的 `trimUnknownFields` 据此声明宿主是否裁剪 schema 外字段，WebUI 保存插件配置时按它行事。须在登记任何插件之前调用，偏好才先于全部提供者生效。
 - 插件发现驱动 `createPluginDiscovery(app, loader, store)` 登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugin`（见 [App](app.md)）。冷启动时，`plugins` 下找不到对应插件的配置段（多为直接 `npm uninstall` 后的残留）逐段告警一次，提示已卸载的可删除该段（其中可能含密钥）；文档本身不改。
 - `withPluginConfigSync(app, store, opts)`：经 `createPluginDiscovery` 的 `prepare`，在发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留），并把密钥字段上的明文移进密钥存储；这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次。首次 apply 拿到的就是规范化后的配置。
-- `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，文件里新出现的后缀实例经发现驱动的 `registerConfiguredInstances()` 登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」与 `host-config:changed`，不挡住别的实例。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
-- `alignConfigFile(app, store)`：按这时各键的说明落盘一次，生成的文本与盘上相同时不重写。`startAalis` 在加载完插件之后调它：升级后说明变了、手改时删掉了说明，都在这时对齐。
+- `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，文件里新出现的后缀实例经发现驱动的 `registerConfiguredInstances()` 登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」与对 host-config 的 `watch` 的通知，不挡住别的实例。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
+- `alignConfigFile(app, store)`：按这时各键的说明落盘一次，生成的文本与盘上相同时不重写。`start` 在加载完插件之后调它：升级后说明变了、手改时删掉了说明，都在这时对齐。
 
 **配置文件里的注释**：两行配置之间的整行注释归宿主，写在行尾的注释归你。宿主写文件时在每个键上方按它的说明写一行「标签：说明」，括注必填、密钥（填写后移进 `secrets.yaml`）与文件里看不到的默认值；说明取自宿主设置、各插件的 `configSchema` 与插件定义上的 `hostConfigKeys`，语言跟随全局语言。schema 里有、文件里没有的字段写成注释掉的键，去掉 `#` 填上值即生效（全局层由服务偏好承担的会话设置项不这样写）。各键保持文件里的次序，顶层键之间、插件段之间各空一行。别的整行注释在下一次写盘时不保留，要留话请写在行尾（`键: 值  # 留言`）。已卸载插件留下的段没有说明来源，只留值与行尾注释，装回后按新版本写上说明。
 
-`startAalis` 的装配序为：数据目录 → 实例锁 → 文档与密钥存储 → App → host-paths、host-logs 与 host-restart → host-config → 加载政策 → 发现与 host-shutdown → 对齐配置文件 → 热重载。实例锁只有 `startAalis` 取，自组装宿主不经过这一步。
+`start` 的装配序为：数据目录 → 实例锁 → 文档与密钥存储 → App → host-paths、host-logs 与 host-restart → host-config → 加载政策 → 发现与 host-shutdown → 对齐配置文件 → 热重载。实例锁只有 `start` 取，自组装宿主不经过这一步。
 
 自组装宿主按同一顺序接线。`host-paths` 要先于登记插件提供：`@aalis/plugin-storage-local` 与 `@aalis/plugin-package-manager` 以 required 声明它，缺了会停在 pending。
 
@@ -135,8 +135,8 @@ import {
   installHostConfig,
 } from '@aalis/runtime';
 
-// 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名
-const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app', { name: 'aalis' });
+// 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名，displayName 是给人看的写法（不给时就是应用名）
+const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app', { name: 'aalis', displayName: 'Aalis' });
 // 两个文件读写与监听中的告警记在交给它们的日志器上
 const logger = new DefaultLogger('aalis');
 const { config, provider } = createFsYamlConfigProvider(paths.config, logger.child('config'));
@@ -192,7 +192,7 @@ plugins:
 
 - **填写**：在 WebUI 里填，或直接把明文写进 `aalis.config.yaml`。宿主同步插件配置时（启动、热重载、市场装载插件）把密钥字段上的非空明文移进 `secrets.yaml`，原处换成引用；这会改写配置文件，日志只写实例、字段路径与键名，不写值。运行中把已有的引用改写成明文时，热重载按改动前的文档取键，与 WebUI 替换同一规则：顶层与分组里的字段写进原处原来引用的那个键，键被别处共用时一并改到它们。数组元素里的字段，以及启动时（宿主没有改动前的文档）的全部字段，按「键名」一条取新键，原来那个键的旧值留在 `secrets.yaml` 里，不再需要时手动删掉。移走之前的明文仍可能留在编辑器的备份文件与 git 历史里。`''`、空 map、空 list 不算密钥值，原样留在配置里。经 `applyPluginConfig`（WebUI 保存）提交时，本次新引入的悬空引用（键不在 `secrets.yaml` 里、也不是这次写入的）被拒绝，WebUI 回 400，运行态与文档都不动；提交前就悬空、原样带回的不拦。
 - **键名**：缺省是 `<实例 id>.<字段路径>`，数组元素里的字段路径不带下标（如 mcp-client 各 server 的 `env` 是 `@aalis/plugin-mcp-client.servers.env`）；这个键已被占用（配置里有引用指向它，或 `secrets.yaml` 里已有）时依次加 `-2`、`-3`。几处配置可以手写成指向同一个键，共用一个密钥；在 WebUI 里替换共用的键会一并影响它们。标在 map、list 上的字段整个值算一个密钥。
-- **读取**：宿主把配置交给插件之前解析引用，插件经 `parseConfig` 读到的是原值，读取配置的代码不需要改。引用的键不在 `secrets.yaml` 里时，宿主记一条错误（点名实例、字段与键）。用 `parseConfig` 读取、且装的是新版 schema-config 的插件激活失败，消息点名键名，不回落默认值；不走 `parseConfig` 的插件会拿到引用对象，由诊断检查 `config.secrets` 报出（runtime 登记给 doctor，每个有悬空引用的实例报一条 error，点名字段与键）。在 WebUI 重新填写，或在 `secrets.yaml` 里补上这个键即可。
+- **读取**：宿主把配置交给插件之前解析引用，插件经 `parseConfig` 读到的是原值，读取配置的代码不需要改。引用的键不在 `secrets.yaml` 里时，宿主记一条错误（点名实例、字段与键）。用 `parseConfig` 读取、且装的是新版 schema-config 的插件激活失败，消息点名键名，不回落默认值；不走 `parseConfig` 的插件会拿到引用对象，由诊断插件的检查 `config.secrets` 报出（读 host-config 的 `danglingSecrets()`，每个有悬空引用的实例报一条 error，点名字段与键）。在 WebUI 重新填写，或在 `secrets.yaml` 里补上这个键即可。
 - **保存**：先写 `secrets.yaml`、再写 `aalis.config.yaml`，文档里的引用落盘时它指向的键已经在盘上。`secrets.yaml` 的临时文件一律以 0600 创建，不沿用原文件的权限位。宿主经自己的写入（WebUI 改配置、删除实例、卸载插件、同步裁剪）换掉或删掉引用后，不再被任何配置引用的键在保存时从 `secrets.yaml` 删除，宿主新建、后来又没人引用的键同样删除。删除在主配置写成之后做，这一步写 `secrets.yaml` 失败不让保存报错，键留到下次保存再删。手改配置文件不会触发删除，手加进 `secrets.yaml`、还没被引用的键也不动。这些留在 `secrets.yaml` 里、没有被任何配置段引用的键由 host-config 的 `unreferencedSecrets()` 列出（只有键名），`removeSecret(key)` 点名删其中一个：与上面同一条路，主配置写成之后才删，那时又被引用了的留着。
 - **外部修改**：`secrets.yaml` 与主配置一样被监听，改动后只重新加载解析结果有变化的实例；有尚未生效的外部修改时保存同样拒写，之后与主配置拒写一样按文件核对：修好或改动 `secrets.yaml` 后，密钥与配置文档都以两个文件的内容为准，被拒的密钥写入与这期间没写进文件的配置改动一并作废，插件随之按文件重载；要保留那次改动，重新提交即可。写入因其它原因失败（如没有写权限）时，已提交、还没写成的密钥留在内存里，其间 `secrets.yaml` 被外部改动也并进新读到的内容，下次保存时写入。改成空文件或只剩注释时按空的密钥文件处理。两个文件格式有误时，日志只给 YAML 的错误码与行列，不带原文：启动时解析失败拒绝启动，运行中解析失败沿用上一份内容。YAML 的警告（例如把 `!xxx` 当成标签）同样只记错误码与行列，不经 Node 的 process warning 打到 stderr。
 - **仍是明文的情况**：没有 `configSchema` 的插件、没有标 `secret` 的字段，值照旧留在 `aalis.config.yaml` 里；自组装宿主创建配置存储时不给密钥存储的，密钥字段也照旧以明文留在文档里。没装上或加载失败的插件，宿主不处理它们的配置段，明文原样保留；这类残留段冷启动时逐段告警，要手动删掉，或装好插件后再启动一次。
@@ -211,7 +211,7 @@ plugins:
 | `logLevel` | select | 'info' | 日志等级 |
 | `stopTimeoutSeconds` | number（0 到 2147483） | 30 | 停机等待上限（秒）：停机或重启时等插件关完的最长时间，0 表示一直等 |
 
-`logLevel` 只在启动时读取，改了要重启；`stopTimeoutSeconds` 每次停机时现读，改了不用重启。`startAalis` 按 `CORE_CONFIG_SCHEMA` 判定，与 WebUI 设置页同一套规则：留空（YAML 空键）当作未配置，不合法的写法（`logLevel` 不是可选值，`stopTimeoutSeconds` 不是有限数、小于 0 或大于 2147483，后者是定时器能计的最长时间）记一条告警，同样按默认值处理。
+`logLevel` 只在启动时读取，改了要重启；`stopTimeoutSeconds` 每次停机时现读，改了不用重启。`start` 按 `CORE_CONFIG_SCHEMA` 判定，与 WebUI 设置页同一套规则：留空（YAML 空键）当作未配置，不合法的写法（`logLevel` 不是可选值，`stopTimeoutSeconds` 不是有限数、小于 0 或大于 2147483，后者是定时器能计的最长时间）记一条告警，同样按默认值处理。
 
 `stopTimeoutSeconds` 是 Node 宿主给停机设的等待上限，哪些停机走它、到时做什么见 [Node 宿主](https://aalis.acenyan.com/architecture/runtime)。
 
