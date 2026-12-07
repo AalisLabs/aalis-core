@@ -8,7 +8,7 @@ import {
   type PluginDefinition,
 } from '../../packages/core/src/index.js';
 import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 错误因果链：DefaultLogger 在最外层 stack 之后逐层列出 cause 与 AggregateError 的子错误，
@@ -270,7 +270,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     expect(summarizeError(badErrors), '读取 errors 抛错时不列').toBe('agg');
   });
 
-  it('非 Error 抛出值按附加参数规则渲染：转不成原始值的对象照常记下失败、不抛错', async () => {
+  it('非 Error 抛出值按附加参数规则渲染：转不成原始值的对象照常记下失败、不抛错（规则 7）', async () => {
     expect((await failWith(Object.create(null))).error).toBe('{}');
     expect((await failWith({ code: 'E1' })).error).toBe('{"code":"E1"}');
   });
@@ -312,7 +312,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     expect(summarizeError(hostile)).toBe('[无法渲染的参数]');
   });
 
-  it('注册校验时抛出转不成原始值的对象：日志照样写出原因，register 返回 false', async () => {
+  it('注册校验时抛出转不成原始值的对象：日志照样写出原因，register 返回 false（规则 15）', async () => {
     const hub = new LogHub();
     const errors: string[] = [];
     hub.onEntry(e => {
@@ -327,12 +327,13 @@ describe('PluginEntry.error 的因果链摘要', () => {
       },
       apply() {},
     } as unknown as PluginDefinition;
-    await expect(app.plugins.register(definition)).resolves.toBe(false);
+    expect(app.plugins.register(definition)).toBe(false);
+    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
     expect(errors).toEqual(['插件的定义、实例 id 或登记选项无效，拒绝注册: {}']);
   });
 });
 
-describe('core 错误类带名称', () => {
+describe('core 错误类带名称（规则 10）', () => {
   it('ServiceUnavailableError 的 name 与 stack 首行都是类名', async () => {
     const app = new App({ logHub: new LogHub() });
     const missing = defineService<{ ping(): void }>('error-chain-missing');

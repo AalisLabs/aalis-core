@@ -101,7 +101,7 @@ describe('依赖链变长时，启动里判「该不该起」的次数不按平�
 
 describe('等着的登记变多时，判「该不该起」的次数不按平方涨', () => {
   /** action 期间编排问了容器几次「去掉要走的还有没有人提供」 */
-  async function asked(action: () => Promise<unknown>): Promise<number> {
+  async function asked(action: () => false | Promise<unknown>): Promise<number> {
     const survives = vi.spyOn(ServiceContainer.prototype, 'survives');
     await action();
     await new Promise(resolve => setImmediate(resolve));
@@ -603,7 +603,7 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
     return seen.asked + seen.listed;
   }
 
-  it.each(Object.keys(shapes) as Array<keyof typeof shapes>)('%s：规模翻两番，次数不到八倍', async shape => {
+  it.each(Object.keys(shapes) as Array<keyof typeof shapes>)('%s：规模翻两番，次数不到八倍（规则 8）', async shape => {
     expect((await looks(shape, 200)) / (await looks(shape, 50))).toBeLessThan(8);
   });
 

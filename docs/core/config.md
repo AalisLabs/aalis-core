@@ -8,7 +8,7 @@ core 只持运行态，不持配置文档。运行态有三样：各实例的配
 
 插件用 `@aalis/schema-config` 的 `defineConfig` 定义 schema，在 apply 中调用 `parseConfig(schema, config.use, logger.use)`，取得带默认值的配置；需要传递配置类型时使用 `ConfigOf<typeof schema>`。Core 的 config 服务交给插件的是本次激活的一份配置拷贝（不补默认值），不依赖 schema-config。
 
-缺省值（undefined / null）按字段默认值处理。普通字段的无效值回落默认并告警；标记 `onInvalid: 'error'` 的字段在显式值无效时拒绝，避免错误地址或启动参数被替换后继续运行。顶层错误使插件激活失败；数组元素里的不可恢复错误只跳过该元素。写宿主文件路径的 `string` / `textarea` 字段声明 `format: 'absolute-path'`（只收绝对路径）或 `'executable'`（绝对路径或按 PATH 查找的命令名），相对路径按无效处理；判定忽略首尾空白，交给插件的值也去掉首尾空白，空串与只有空白都表示未填（必填字段算缺失），只看写法、与宿主平台无关。URL 格式、跨字段条件等业务语义由插件在产生副作用前核对。标了 `secret: true` 的字段由宿主在交给插件之前把引用解析成原值（见[密钥配置](#密钥配置)），插件读到的就是原值；字段上仍是引用时说明键不在宿主的密钥存储里，`parseConfig` 一律拒绝激活并点名键名，不回落默认值，数组元素里的也让整次解析失败。
+缺省值（undefined / null）按字段默认值处理。普通字段的无效值回落默认并告警；标记 `onInvalid: 'error'` 的字段在显式值无效时拒绝，避免错误地址或启动参数被替换后继续运行。顶层错误使插件激活失败；数组元素里的不可恢复错误只跳过该元素。写宿主文件路径的 `string` / `textarea` 字段声明 `format: 'absolute-path'`（只收绝对路径）或 `'executable'`（绝对路径或按 PATH 查找的命令名），相对路径按无效处理；插件在后面拼路径发请求的地址声明 `format: 'base-url'`（http 或 https 的完整地址，不带查询串、片段与用户名密码）。判定忽略首尾空白，交给插件的值也去掉首尾空白，空串与只有空白都表示未填，与没写这个键同义（有默认值取默认值，必填且没有默认值算缺失），只看写法、与宿主平台无关。别的地址写法（如 WebSocket 地址）、跨字段条件等业务语义由插件在产生副作用前核对。标了 `secret: true` 的字段由宿主在交给插件之前把引用解析成原值（见[密钥配置](#密钥配置)），插件读到的就是原值；字段上仍是引用时说明键不在宿主的密钥存储里，`parseConfig` 一律拒绝激活并点名键名，不回落默认值，数组元素里的也让整次解析失败。
 
 解析返回新对象，不改配置文档。写回配置时以 host-config 原文为底修改目标字段，避免把解析时补入的默认值、裁剪结果持久化；原文里密钥字段是引用，原样交回即保持原值，写回用 `applyPluginConfig`（见[跨重启保留](#跨重启保留)）。
 
@@ -32,7 +32,7 @@ core 只持运行态，不持配置文档。运行态有三样：各实例的配
 interface ConfigDocument {
   logLevel: string;                // 默认日志级别
   plugins: Record<string, Record<string, unknown>>;   // 各实例配置，键为实例 id；指令前缀、agent 参数等都在这里
-  disabledPlugins?: string[];      // 宿主登记插件时据此以禁用态登记
+  disabledPlugins?: string[];      // 宿主登记插件时据此以禁用态登记；运行中改了的随热重载停用或启用
   servicePreferences?: Record<string, string>;        // 服务名 → 偏好的 contextId；宿主启动与热重载时应用
   pluginServicePreferences?: Record<string, Record<string, string>>;  // 插件实例 id → 它的服务偏好，只对它生效（见下文「服务偏好」）
   [key: string]: unknown;          // 未做 declaration merging 的插件也能读到自己的顶层字段（类型为 unknown）
@@ -89,16 +89,16 @@ await doc.save()
 
 ### 跨重启保留
 
-改插件配置用 `applyPluginConfig(instanceId, submitted)`：拆出密钥、更新运行态（没登记的后缀实例按同模块定义登记）、写文档并落盘，返回 `refused`（运行态不受理，文档与密钥都没动）或 `applied`（`saveError` 为落盘失败）。`submitted` 是文档形态，密钥字段上的引用表示保持，非空明文表示替换。写入规则见 [api-host-config](https://aalis.acenyan.com/api/api-host-config#改插件配置)。
+改插件配置用 `applyPluginConfig(instanceId, submitted)`：按宿主的配置政策补默认值、裁剪，拆出密钥、更新运行态（没登记的后缀实例按同模块定义登记）、写文档并落盘，不等重载或登记做完，返回 `refused`（运行态不受理，文档与密钥都没动）或 `applied`（`changed` 为文档里这一段变没变，`trimmed` 为裁掉的字段，`saveError` 为落盘失败）。`submitted` 是文档形态，顶层值为 `null` 的键是清空，密钥字段上的引用表示保持，非空明文表示替换。写入规则见 [api-host-config](https://aalis.acenyan.com/api/api-host-config#改插件配置)。
 
-启停与服务偏好仍是管理动作只改运行态，文档写方法只改文档。要让它们在重启后仍然生效，调用方两边都写：先做管理动作，成功后写文档，再 `save()`。
+启停与服务偏好仍是管理动作只改运行态，文档写方法只改文档。要让它们在重启后仍然生效，调用方两边都写：先做管理动作，受理了就写文档、再 `save()`，不等它做完。
 
 ```typescript
 import { optional, pluginsService } from '@aalis/core';
 import { hostConfig } from '@aalis/api-host-config';
 
 // uses: { plugins: pluginsService, doc: optional(hostConfig) }，apply 里：
-if (await plugins.use.disable(id)) {
+if (plugins.use.disable(id) !== false) {
   if (doc.present) {
     doc.use.setPluginEnabled(id, false);
     await doc.use.save();
@@ -112,10 +112,10 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 
 - `createConfigStore(initial, provider?, secrets?)`：文档的内存态、危险键检查与落盘委托。`ConfigProvider` 负责持久化（`save`）与外部变更监听（`watch`），`createFsYamlConfigProvider` 是读写 YAML 的实现。第三个参数是密钥存储 `{ values, provider? }`，`createFsSecretsProvider` 是读写 `secrets.yaml` 的实现；不给时没有密钥存储，密钥字段照旧以明文留在文档里。给了密钥存储却没给它的 `provider.save`、配置又会落盘（给了 `provider.save`）时直接抛错：否则密钥只在内存里，重启后引用落空。`plugins` 与其中每个实例的配置段都须是映射：留空（YAML 空键，解析成 `null`）读入即 `{}`，与不写、写 `{}` 同义；写成数组、字符串或数字时读入报错并点名那一段，启动时拒启，热重载时这次变更不生效，不转换形状、不换成默认值写回文件。顶层 `disabledPlugins` 须是实例 id 的列表：留空读入即 `[]`；写成字符串、映射，或列表里有不是字符串的项时，同样读入报错并点名（启动时拒启，热重载时这次变更不生效）。
 - `createFsYamlConfigProvider` 保存前比对盘上内容：文件里有尚未生效的外部修改（手改尚未热重载、改坏未能解析、另一个进程写过）时拒绝本次保存、不覆盖（拒绝原因为 `@aalis/api-host-config` 的 `ConfigSaveRefusedError`，用同包的 `isConfigSaveRefused` 判定；错误只带文件路径），宿主记一条告警。保存的文本里，键上方的整行注释按宿主交来的说明生成（见下面「配置文件里的注释」），盘上那一份里各键的次序与写在行尾的注释留着；生成的文本与盘上相同时不重写文件。写入先写临时文件再改名替换，临时文件创建时即沿用原文件的权限位，没有原文件时为 0600；写临时文件或改名失败时删掉临时文件再传出原错误。拒绝之后调用方的文档已领先于文件，下一次文件变更即使内容与上次生效的那份相同也照常热重载，按文件重新核对；监听开始生效后立即核对一次，生效之前的手改随之生效；平台不支持文件监听时记一条告警，此后手改需重启才生效。
-- `installHostConfig(app, store, opts)`：把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好）。`opts` 与交给 `withPluginConfigSync` 的是同一份，`host-config` 的 `trimUnknownFields` 据此声明宿主是否裁剪 schema 外字段，WebUI 保存插件配置时按它行事。须在登记任何插件之前调用，偏好才先于全部提供者生效。
-- 插件发现驱动 `createPluginDiscovery(app, loader, store)` 登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugin`（见 [App](app.md)）。冷启动时，`plugins` 下找不到对应插件的配置段（多为直接 `npm uninstall` 后的残留）逐段告警一次，提示已卸载的可删除该段（其中可能含密钥）；文档本身不改。
+- `installHostConfig(app, store, opts)`：把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好）。`opts` 与交给 `withPluginConfigSync` 的是同一份，`applyPluginConfig` 按它补默认值、裁剪 schema 外字段，与配置同步同一政策。须在登记任何插件之前调用，偏好才先于全部提供者生效。
+- 插件发现驱动 `createPluginDiscovery(app, loader, store)` 登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugin`（见 [App](app.md)）。`plugins` 下查不到插件的配置段（多为直接 `npm uninstall` 后的残留，也可能是之后才接上的插件的）不登记、不告警，文档本身不改；WebUI 把它们列在「没有装载的插件留下的配置」里。
 - `withPluginConfigSync(app, store, opts)`：经 `createPluginDiscovery` 的 `prepare`，在发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留），并把密钥字段上的明文移进密钥存储；这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次。首次 apply 拿到的就是规范化后的配置。
-- `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，文件里新出现的后缀实例经发现驱动的 `registerConfiguredInstances()` 登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」与对 host-config 的 `watch` 的通知，不挡住别的实例。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
+- `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，停用名单（`disabledPlugins`）里这一轮进出的实例停用或启用（新列进去的 `disable`，拿掉的 `enable`；同一次改动里它的配置段也改了的，停用的停下之后只换配置，启用的先换配置再起；名单没变的实例不碰，记着失败的不借此重试），文件里新出现的后缀实例经发现驱动的 `registerConfiguredInstances()` 登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」与对 host-config 的 `watch` 的通知，不挡住别的实例。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
 - `alignConfigFile(app, store)`：按这时各键的说明落盘一次，生成的文本与盘上相同时不重写。`start` 在加载完插件之后调它：升级后说明变了、手改时删掉了说明，都在这时对齐。
 
 **配置文件里的注释**：两行配置之间的整行注释归宿主，写在行尾的注释归你。宿主写文件时在每个键上方按它的说明写一行「标签：说明」，括注必填、密钥（填写后移进 `secrets.yaml`）与文件里看不到的默认值；说明取自宿主设置、各插件的 `configSchema` 与插件定义上的 `hostConfigKeys`，语言跟随全局语言。schema 里有、文件里没有的字段写成注释掉的键，去掉 `#` 填上值即生效（全局层由服务偏好承担的会话设置项不这样写）。各键保持文件里的次序，顶层键之间、插件段之间各空一行。别的整行注释在下一次写盘时不保留，要留话请写在行尾（`键: 值  # 留言`）。已卸载插件留下的段没有说明来源，只留值与行尾注释，装回后按新版本写上说明。
@@ -159,7 +159,7 @@ installHostConfig(app, store); // 再 host-config
 
 ```yaml
 servicePreferences:
-  llm: "@aalis/plugin-llm-deepseek/deepseek-chat"
+  llm: "@aalis/plugin-llm-deepseek/deepseek-flash"
 pluginServicePreferences:
   "@aalis/plugin-memory-summary":
     llm: "@aalis/plugin-llm-ollama/qwen3:8b"
@@ -195,7 +195,7 @@ plugins:
 - **读取**：宿主把配置交给插件之前解析引用，插件经 `parseConfig` 读到的是原值，读取配置的代码不需要改。引用的键不在 `secrets.yaml` 里时，宿主记一条错误（点名实例、字段与键）。用 `parseConfig` 读取、且装的是新版 schema-config 的插件激活失败，消息点名键名，不回落默认值；不走 `parseConfig` 的插件会拿到引用对象，由诊断插件的检查 `config.secrets` 报出（读 host-config 的 `danglingSecrets()`，每个有悬空引用的实例报一条 error，点名字段与键）。在 WebUI 重新填写，或在 `secrets.yaml` 里补上这个键即可。
 - **保存**：先写 `secrets.yaml`、再写 `aalis.config.yaml`，文档里的引用落盘时它指向的键已经在盘上。`secrets.yaml` 的临时文件一律以 0600 创建，不沿用原文件的权限位。宿主经自己的写入（WebUI 改配置、删除实例、卸载插件、同步裁剪）换掉或删掉引用后，不再被任何配置引用的键在保存时从 `secrets.yaml` 删除，宿主新建、后来又没人引用的键同样删除。删除在主配置写成之后做，这一步写 `secrets.yaml` 失败不让保存报错，键留到下次保存再删。手改配置文件不会触发删除，手加进 `secrets.yaml`、还没被引用的键也不动。这些留在 `secrets.yaml` 里、没有被任何配置段引用的键由 host-config 的 `unreferencedSecrets()` 列出（只有键名），`removeSecret(key)` 点名删其中一个：与上面同一条路，主配置写成之后才删，那时又被引用了的留着。
 - **外部修改**：`secrets.yaml` 与主配置一样被监听，改动后只重新加载解析结果有变化的实例；有尚未生效的外部修改时保存同样拒写，之后与主配置拒写一样按文件核对：修好或改动 `secrets.yaml` 后，密钥与配置文档都以两个文件的内容为准，被拒的密钥写入与这期间没写进文件的配置改动一并作废，插件随之按文件重载；要保留那次改动，重新提交即可。写入因其它原因失败（如没有写权限）时，已提交、还没写成的密钥留在内存里，其间 `secrets.yaml` 被外部改动也并进新读到的内容，下次保存时写入。改成空文件或只剩注释时按空的密钥文件处理。两个文件格式有误时，日志只给 YAML 的错误码与行列，不带原文：启动时解析失败拒绝启动，运行中解析失败沿用上一份内容。YAML 的警告（例如把 `!xxx` 当成标签）同样只记错误码与行列，不经 Node 的 process warning 打到 stderr。
-- **仍是明文的情况**：没有 `configSchema` 的插件、没有标 `secret` 的字段，值照旧留在 `aalis.config.yaml` 里；自组装宿主创建配置存储时不给密钥存储的，密钥字段也照旧以明文留在文档里。没装上或加载失败的插件，宿主不处理它们的配置段，明文原样保留；这类残留段冷启动时逐段告警，要手动删掉，或装好插件后再启动一次。
+- **仍是明文的情况**：没有 `configSchema` 的插件、没有标 `secret` 的字段，值照旧留在 `aalis.config.yaml` 里；自组装宿主创建配置存储时不给密钥存储的，密钥字段也照旧以明文留在文档里。没装上或加载失败的插件，宿主不处理它们的配置段，明文原样保留；这类残留段要手动删掉（WebUI 列在「没有装载的插件留下的配置」里），或装好插件后再启动一次。
 - **保护**：存储插件不许经任何根读写 `secrets.yaml`（见 [plugin-storage-local 的「宿主控制文件」](https://aalis.acenyan.com/plugins/plugin-storage-local#宿主控制文件)）；脚手架生成的 `.gitignore` 已包含整个数据目录 `data/`。备份数据目录时连同 `secrets.yaml` 一起备份，只备份 `aalis.config.yaml` 的，恢复后引用落空，按上面「读取」一条处理。
 
 > 早期版本支持 `${VAR_NAME}` 环境变量插值（配合 `.env` 使用），现已删除。该机制承载的能力

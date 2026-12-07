@@ -12,6 +12,7 @@ import {
   type Services,
   services,
 } from '../../packages/core/src/index.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -67,11 +68,11 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
         },
       }),
     );
-    let done: Promise<unknown> = registering;
+    let done: Promise<unknown> = accepted(registering);
     if (phase === 'disposal') {
       await registering;
       expect(app.plugins.getPlugin('busy')?.state).toBe('active');
-      done = app.plugins.disable('busy');
+      done = accepted(app.plugins.disable('busy'));
     }
     await entered.promise;
     return { release: gate.resolve, done };
@@ -139,7 +140,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
   it.each([
     'activation',
     'disposal',
-  ] as const)('别的插件 %s 期间的 required 下线照样处理（转 pending）', async phase => {
+  ] as const)('别的插件 %s 期间的 required 下线照样处理（转 pending）（规则 8、13）', async phase => {
     const resource = { alive: true };
     const remove = host.provide.use(svcA, resource);
     const state = await requiredA('consumer');
@@ -155,7 +156,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
   });
 
-  it('同一个同步段里几个服务下线、另一个服务上线：只停用 required 下线服务的消费者，各一次', async () => {
+  it('同一个同步段里几个服务下线、另一个服务上线：只停用 required 下线服务的消费者，各一次（规则 5、8）', async () => {
     const removeA = host.provide.use(svcA, {});
     const removeB = host.provide.use(svcB, {});
     const both = await requiredBoth('both');
@@ -208,7 +209,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(lazy).toEqual({ applies: 1, disposes: 0 });
   });
 
-  it('同一个同步段里一个服务下线又恢复、另一个下线：只停用 required 后者的消费者', async () => {
+  it('同一个同步段里一个服务下线又恢复、另一个下线：只停用 required 后者的消费者（规则 8）', async () => {
     const removeA = host.provide.use(svcA, { version: 1 });
     const removeB = host.provide.use(svcB, {});
     const state = await requiredA('consumer');
@@ -234,7 +235,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
   it.each([
     'activation',
     'disposal',
-  ] as const)('%s 期间新登记的 required 消费者不等它、当场激活；服务随后下线，它收尾回到 pending', async phase => {
+  ] as const)('%s 期间新登记的 required 消费者不等它、当场激活；服务随后下线，它收尾回到 pending（规则 6、8、15）', async phase => {
     const remove = host.provide.use(svcA, {});
     await pause(phase);
     const values: unknown[] = [];
@@ -261,7 +262,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(disposes).toBe(1);
   });
 
-  it('同一个同步段里两个服务下线、其中一个又恢复：required 另一个的消费者照样停用', async () => {
+  it('同一个同步段里两个服务下线、其中一个又恢复：required 另一个的消费者照样停用（规则 8）', async () => {
     const removeA = host.provide.use(svcA, {});
     const removeB = host.provide.use(svcB, {});
     const state = await requiredBoth('consumer');
@@ -284,7 +285,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
   it.each([
     'activation',
     'disposal',
-  ] as const)('别的插件 %s 期间普通变化之后紧接着停机：消费者只随停机关一次', async phase => {
+  ] as const)('别的插件 %s 期间普通变化之后紧接着停机：消费者只随停机关一次（规则 16、17）', async phase => {
     // optional 下线不拆消费者；这里要测的是：别的插件初始化或关闭期间的
     // 普通变化不得在停机之外再拆一次。消费者保持 active 直到 shutdown 成批关掉。
     const remove = host.provide.use(svcA, {});
@@ -316,7 +317,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('disposed');
   });
 
-  it('required 下线、清理没完时服务又上线：关完之后才重新激活', async () => {
+  it('required 下线、清理没完时服务又上线：关完之后才重新激活（规则 6、8、17）', async () => {
     const remove = host.provide.use(svcA, {});
     const entered = deferred();
     const cleanup = deferred();
@@ -342,7 +343,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
   });
 
-  it('一批清理期间继续下线的服务不丢失，也不让已清理的消费者重复重建', async () => {
+  it('一批清理期间继续下线的服务不丢失，也不让已清理的消费者重复重建（规则 8）', async () => {
     const removeA = host.provide.use(svcA, {});
     const removeB = host.provide.use(svcB, {});
     const entered = deferred();

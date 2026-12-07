@@ -10,6 +10,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
+import { accepted } from '../helpers/accepted.js';
 import { deferred } from '../helpers/deferred.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 import { knotIds } from '../helpers/knot-ids.js';
@@ -48,7 +49,7 @@ function world() {
 
 const stateOf = (app: App, id: string) => app.plugins.getPlugin(id)?.state;
 
-describe('required 真环', () => {
+describe('required 真环（规则 5、6）', () => {
   it('互为 required、没有别的提供者：环内谁也起不来，环外的照常激活；有第三方同时提供两项后两者都起来', async () => {
     const w = world();
     const a = defineService<object>('zz-oe-cyc-a');
@@ -101,7 +102,7 @@ describe('required 真环', () => {
   });
 });
 
-describe('关闭先后：required 与 optional 混成的环', () => {
+describe('关闭先后：required 与 optional 混成的环（规则 13）', () => {
   it('只把 required 互相等的几个合成一组、记一条 warn，只靠 optional 连上的不算；这一组等组外 required 它的先关完，它 required 的提供者等这一组关完', async () => {
     const w = world();
     const s = defineService<object>('zz-oe-mix-s');
@@ -164,7 +165,7 @@ describe('关闭先后：required 与 optional 混成的环', () => {
   });
 });
 
-describe('管理动作的幂等早退', () => {
+describe('管理动作的幂等早退（规则 15）', () => {
   it('已启用再 enable、已禁用再 disable：直接返回 true，不重跑激活也不重复登记', async () => {
     const w = world();
     let applies = 0;
@@ -184,7 +185,7 @@ describe('管理动作的幂等早退', () => {
   });
 });
 
-describe('卸载在途时再 unload', () => {
+describe('卸载在途时再 unload（规则 15）', () => {
   it('再来的 unload 等在途的那一次关完：返回时条目已离开注册表，可立即重新注册；清理已经在跑时才来的同样等', async () => {
     const w = world();
     const entered = deferred();
@@ -207,15 +208,15 @@ describe('卸载在途时再 unload', () => {
     // 第一次已把它定下要关、还没关完：第二次走 join 分支
     expect(stateOf(w.app, 'waiting')).toBe('deactivating');
     let reRegister: Promise<boolean> | undefined;
-    const second = w.app.plugins.unload('waiting').then(ok => {
+    const second = accepted(w.app.plugins.unload('waiting')).then(ok => {
       // 第二次返回的那一刻：旧条目已摘除，同名立即可注册
-      reRegister = w.app.plugins.register(fresh);
+      reRegister = accepted(w.app.plugins.register(fresh));
       return ok;
     });
     await entered.promise;
     expect(stateOf(w.app, 'waiting')).toBe('deactivating');
     let late = false;
-    const third = w.app.plugins.unload('waiting').then(ok => {
+    const third = accepted(w.app.plugins.unload('waiting')).then(ok => {
       late = true;
       return ok;
     });
@@ -244,7 +245,7 @@ describe('卸载在途时再 unload', () => {
         apply: ({ lifecycle }) =>
           new Promise<void>(resolve => {
             lifecycle.use.signal.addEventListener('abort', () => {
-              again = w.app.plugins.unload('idle').then(ok => {
+              again = accepted(w.app.plugins.unload('idle')).then(ok => {
                 left = stateOf(w.app, 'idle');
                 return ok;
               });
@@ -265,7 +266,7 @@ describe('卸载在途时再 unload', () => {
 });
 
 describe('非 Error 抛出值的文案', () => {
-  it('注册期校验以非 Error 值抛出：按 String 化的原因记 error 并拒绝注册', async () => {
+  it('注册期校验以非 Error 值抛出：按 String 化的原因记 error 并拒绝注册（规则 15）', async () => {
     const w = world();
     const definition = {
       name: 'odd-def',
@@ -274,12 +275,13 @@ describe('非 Error 抛出值的文案', () => {
       },
       apply() {},
     } as unknown as PluginDefinition;
-    expect(await w.app.plugins.register(definition)).toBe(false);
+    expect(w.app.plugins.register(definition)).toBe(false);
+    await macrotask(); // 管理器的日志推迟一个微任务交给宿主
     expect(w.at('error')).toContain('插件的定义、实例 id 或登记选项无效，拒绝注册: uses 读取失败');
     expect(w.app.plugins.getPlugin('odd-def')).toBeUndefined();
   });
 
-  it('apply 以非 Error 值拒绝：失败的那一刻 error 就是 String 化的原值，回滚关的期间是 deactivating，关完是 error', async () => {
+  it('apply 以非 Error 值拒绝：失败的那一刻 error 就是 String 化的原值，回滚关的期间是 deactivating，关完是 error（规则 7、17）', async () => {
     const w = world();
     const gate = deferred();
     await w.app.plugin(
